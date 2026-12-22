@@ -1,0 +1,107 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/calc
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+              namespace 'com.calc'
+              compileSdk 35
+              defaultConfig { minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Calculator" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/calc/MainActivity.java <<'EOF'
+          package com.calc;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.math.*;
+
+          public class MainActivity extends Activity {
+              BigDecimal total;
+              String op = "", input = "";
+              TextView screen;
+
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFitsSystemWindows(true);
+                  screen = new TextView(this);
+                  screen.setTextSize(48);
+                  screen.setGravity(android.view.Gravity.END | android.view.Gravity.BOTTOM);
+                  screen.setText("0");
+                  root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 2));
+                  String[] rows = {"7 8 9 ÷", "4 5 6 ×", "1 2 3 -", "C 0 . +", "="};
+                  for (String r : rows) {
+                      LinearLayout row = new LinearLayout(this);
+                      for (String k : r.split(" ")) {
+                          Button btn = new Button(this);
+                          btn.setText(k);
+                          btn.setTextSize(28);
+                          btn.setOnClickListener(v -> press(k));
+                          row.addView(btn, new LinearLayout.LayoutParams(0, -1, 1));
+                      }
+                      root.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+                  }
+                  setContentView(root);
+              }
+
+              void press(String k) {
+                  if (k.equals("C")) {
+                      total = null; op = ""; input = "";
+                  } else if ("0123456789.".contains(k)) {
+                      if (k.equals(".") && input.contains(".")) return;
+                      if (k.equals(".") && input.isEmpty()) input = "0";
+                      input += k;
+                  } else {
+                      if (!input.isEmpty()) {
+                          BigDecimal n = new BigDecimal(input);
+                          if (op.equals("÷") && n.signum() == 0) {
+                              total = null; op = ""; input = "";
+                              screen.setText("Error");
+                              return;
+                          }
+                          MathContext m = MathContext.DECIMAL64;
+                          if (total == null || op.isEmpty()) total = n;
+                          else if (op.equals("+")) total = total.add(n, m);
+                          else if (op.equals("-")) total = total.subtract(n, m);
+                          else if (op.equals("×")) total = total.multiply(n, m);
+                          else total = total.divide(n, m);
+                          input = "";
+                      }
+                      op = k.equals("=") ? "" : k;
+                  }
+                  screen.setText(!input.isEmpty() ? input : total == null ? "0" : total.toPlainString());
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: Calculator-apk, path: app/build/outputs/apk/debug/app-debug.apk }
